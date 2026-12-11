@@ -143,7 +143,10 @@ async function bootstrap(): Promise<void> {
       window.__POE_ENGINE__ = engine;
       gameStarted = true;
       kitchen.setShowcaseMode(false);
+      const freshSnap = engine.getSnapshot();
+      kitchen.syncFromSnapshot(freshSnap);
       hud.setShowTitle(false);
+      hud.render(freshSnap);
       hud.openSheet('apertura');
     },
     onSelectTool: (mode: ToolMode) => {
@@ -220,10 +223,16 @@ async function bootstrap(): Promise<void> {
         engine.placeOnTray(res.data.id, slot);
         audioEngine.vibrate(15);
       }
+      const snap = engine.getSnapshot();
+      kitchen.syncFromSnapshot(snap);
+      hud.render(snap);
     },
     onRotatePeps: (lotId) => {
       audioEngine.playTap('metal');
       engine.rotateFreezerLotToFridge(lotId);
+      const snap = engine.getSnapshot();
+      kitchen.syncFromSnapshot(snap);
+      hud.render(snap);
     },
     onAutoSpaceTray: () => {
       audioEngine.playTongsClick();

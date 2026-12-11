@@ -3,6 +3,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
+const useGpuWindow = Boolean(process.env.WAYLAND_DISPLAY || process.env.DISPLAY) && process.env.PW_HEADLESS !== '1';
+
 const GAME_DIR =
   '/home/emonfort/.openmausbot/task-workspaces/1c54a0a6-04c6-42c1-bc79-e6e195646101/47b4f093-0869-41e6-8365-8a30227a318a/poe-croissants/game';
 const PORT = 4180;
@@ -861,15 +863,19 @@ async function main() {
     await waitForServer(URL);
 
     browser = await chromium.launch({
-      headless: true,
+      headless: !useGpuWindow,
       executablePath: findChromeExecutable(),
-      args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--ignore-gpu-blocklist',
-        '--no-sandbox',
-      ],
+      // Con pantalla: ventana real y WebGL por la GPU. Sin pantalla (o PW_HEADLESS=1):
+      // headless con SwiftShader, que dibuja el 3D con la CPU y la calienta mucho.
+      args: useGpuWindow
+        ? ['--ignore-gpu-blocklist', '--no-sandbox']
+        : [
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--ignore-gpu-blocklist',
+            '--no-sandbox',
+          ],
     });
 
     const sharedErrors = {

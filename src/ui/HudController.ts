@@ -145,6 +145,8 @@ export class HudController {
   private lastSnapshot: POESnapshot | null = null;
   private lastUiHash = '';
   private toasts: Array<{ id: string; severity: FeedbackMessage['severity']; text: string; expiresAt: number }> = [];
+  private toastEls = new Map<string, HTMLDivElement>();
+  private toastSeq = 0;
   private worldBadgeEls = new Map<string, { el: HTMLButtonElement; onClick: () => void }>();
   private projVec = new THREE.Vector3();
 
@@ -261,7 +263,7 @@ export class HudController {
     const now = performance.now();
     this.toasts = this.toasts.filter((t) => t.expiresAt > now).slice(-2);
     this.toasts.push({
-      id: fb.id,
+      id: `${fb.id}_${++this.toastSeq}`,
       severity: fb.severity,
       text: fb.message,
       expiresAt: now + (fb.severity === 'error' ? 5200 : 3800),
@@ -272,22 +274,32 @@ export class HudController {
   private renderToasts(): void {
     const now = performance.now();
     this.toasts = this.toasts.filter((t) => t.expiresAt > now);
-    this.toastStackEl.innerHTML = '';
+    const activeIds = new Set<string>();
     for (const t of this.toasts) {
-      const div = document.createElement('div');
-      const cls =
-        t.severity === 'success'
-          ? 'ok'
-          : t.severity === 'warning'
-            ? 'warn'
-            : t.severity === 'error'
-              ? 'danger'
-              : '';
-      const icon =
-        t.severity === 'success' ? '✓' : t.severity === 'warning' ? '⚠' : t.severity === 'error' ? '⊘' : 'ℹ';
-      div.className = `poe-toast ${cls}`;
-      div.textContent = `${icon} ${t.text}`;
-      this.toastStackEl.appendChild(div);
+      activeIds.add(t.id);
+      if (!this.toastEls.has(t.id)) {
+        const div = document.createElement('div');
+        const cls =
+          t.severity === 'success'
+            ? 'ok'
+            : t.severity === 'warning'
+              ? 'warn'
+              : t.severity === 'error'
+                ? 'danger'
+                : '';
+        const icon =
+          t.severity === 'success' ? '✓' : t.severity === 'warning' ? '⚠' : t.severity === 'error' ? '⊘' : 'ℹ';
+        div.className = `poe-toast ${cls}`;
+        div.textContent = `${icon} ${t.text}`;
+        this.toastStackEl.appendChild(div);
+        this.toastEls.set(t.id, div);
+      }
+    }
+    for (const [id, el] of this.toastEls) {
+      if (!activeIds.has(id)) {
+        el.remove();
+        this.toastEls.delete(id);
+      }
     }
   }
 
@@ -353,6 +365,7 @@ export class HudController {
     const inOven = pieces.some((p) => p.location === 'horno');
     const onRack = pieces.some((p) => p.location === 'rejilla');
     const onTray = pieces.filter((p) => p.location === 'charola');
+    const readyToBakePieces = pieces.filter((p) => p.location === 'charola' || p.location === 'tabla_corte');
 
     if (order.id === 5 && !snap.coldStorage.pepsRotatedCorrectly && pieces.length === 0) {
       return 'Cámara fría PEPS: extrae 2 de Lote A (07:00, 0–4 °C) y rota Lote C-1 (-18 °C) a refrigeración.';
@@ -371,8 +384,8 @@ export class HudController {
     if (order.requiresAtomizer && pieces.some((p) => p.atomizerSprays === 0 && !p.hasCompletedThermalCycle)) {
       return 'Toca el Atomizador para pulverizar agua purificada (1–2 toques) sobre el pan del día anterior.';
     }
-    if (onTray.length > 0 && !pieces.every((p) => p.hasCompletedThermalCycle)) {
-      if (!snap.traySpacing.valid) {
+    if (readyToBakePieces.length > 0 && !pieces.every((p) => p.hasCompletedThermalCycle)) {
+      if (onTray.length > 0 && !snap.traySpacing.valid) {
         return '⚠ Ajusta las piezas en la charola: deja >= 3 cm superficie-a-superficie (halo verde).';
       }
       if (order.recommendedEquipment === 'horno_rapido') return 'Toca el Horno Rápido (180 °C, 20% MW, 60% aire, 40 s). ¡Ignora el microondas!';
@@ -387,16 +400,16 @@ export class HudController {
       if (toastSlot) return '⚠ ¡MINUTO 3 EN TOSTADOR! Pulsa «Vigilar puntas» ahora para evitar quemado.';
       return 'Horneando... verifica el reloj diegético en el panel del horno.';
     }
-    if (order.requiresRackRest && pieces.some((p) => p.location !== 'rejilla' && !p.restedOnRack)) {
+    if (order.requiresRackRest && pieces.some((p) => p.hasCompletedThermalCycle && p.location !== 'rejilla' && !p.restedOnRack)) {
       return 'Pasa las piezas horneadas a la Rejilla Metálica para el reposo obligatorio de 1 min.';
     }
     if (onRack && pieces.some((p) => !p.restedOnRack)) {
       return 'Reposando 1 min en rejilla metálica para estabilizar vapor y recuperar crocancia...';
     }
-    if (order.requiresRapidWarmCheck && pieces.some((p) => !p.rapidWarmCenterChecked)) {
+    if (order.requiresRapidWarmCheck && pieces.some((p) => p.hasCompletedThermalCycle && !p.rapidWarmCenterChecked)) {
       return 'Verifica el centro tibio sin ablandar la corteza exterior antes de emplatar.';
     }
-    if (order.allowedFillingType === 'frio' && pieces.some((p) => !p.coldFillingAdded)) {
+    if (order.allowedFillingType === 'frio' && pieces.some((p) => p.hasCompletedThermalCycle && !p.coldFillingAdded)) {
       return 'Agrega el relleno frío (jamón/queso o ensalada de 0–4 °C) justo antes de emplatar.';
     }
     if (order.requiresProbe65C && pieces.some((p) => !p.probeMeasured || p.internalTempC < 65)) {
@@ -456,6 +469,10 @@ export class HudController {
         )
         .join('|'),
       slotsSig: snap.ovenSlots.map((s) => `${s.id}:${s.completed}:${s.min3AlertTriggered}:${s.min3Watched}`).join('|'),
+      coldSig: Object.values(snap.coldStorage.lots)
+        .map((l) => `${l.id}:${l.zone}:${l.count}`)
+        .join('|') + `:${snap.coldStorage.pepsRotatedCorrectly}:${snap.coldStorage.pepsErrors}`,
+      vitSig: `${snap.vitrine.isOpen}:${snap.vitrine.stock.fresco}:${snap.vitrine.stock.dia_anterior}`,
       audit: `${snap.audit.piezaAApproved}:${snap.audit.piezaBWasteLogged}`,
       sheet: this.activeSheet,
     });
@@ -467,25 +484,31 @@ export class HudController {
     this.renderBottomHud(snap, activeOrder?.id ?? null);
     if (snap.phase === 'resumen') {
       this.renderSummaryOverlay(snap);
-    } else if (this.activeSheet) {
-      // Nunca destruir el DOM del sheet interactivo mientras el usuario frota el lavabo o sostiene la sonda!
-      const busyGesture =
-        (this.activeSheet === 'wash' && this.washScrubbing) ||
-        (this.activeSheet === 'probe_pad' && this.probeHolding);
-      const sheetHash = JSON.stringify({
-        sh: this.activeSheet,
-        h: snap.hygiene,
-        v: snap.vitrine.isOpen,
-        vs: snap.vitrine.stock,
-        cs: snap.coldStorage.lots,
-        sp: snap.traySpacing.valid,
-        ov: snap.ovenSlots.map((s) => `${s.id}:${s.completed}:${s.min3AlertTriggered}:${s.min3Watched}`),
-        au: snap.audit,
-        canStart: snap.canStartShiftManually,
-      });
-      if (!busyGesture && sheetHash !== this.lastSheetHash) {
-        this.lastSheetHash = sheetHash;
-        this.renderSheet();
+    } else {
+      if (!this.showTitle && this.titleMountEl.childElementCount > 0) {
+        this.titleMountEl.innerHTML = '';
+      }
+      if (this.activeSheet) {
+        // Nunca destruir el DOM del sheet interactivo mientras el usuario frota el lavabo o sostiene la sonda!
+        const busyGesture =
+          (this.activeSheet === 'wash' && this.washScrubbing) ||
+          (this.activeSheet === 'probe_pad' && this.probeHolding);
+        const sheetHash = JSON.stringify({
+          sh: this.activeSheet,
+          h: snap.hygiene,
+          v: snap.vitrine.isOpen,
+          vs: snap.vitrine.stock,
+          cs: snap.coldStorage.lots,
+          peps: `${snap.coldStorage.pepsRotatedCorrectly}:${snap.coldStorage.pepsErrors}`,
+          sp: snap.traySpacing.valid,
+          ov: snap.ovenSlots.map((s) => `${s.id}:${s.completed}:${s.min3AlertTriggered}:${s.min3Watched}`),
+          au: snap.audit,
+          canStart: snap.canStartShiftManually,
+        });
+        if (!busyGesture && sheetHash !== this.lastSheetHash) {
+          this.lastSheetHash = sheetHash;
+          this.renderSheet();
+        }
       }
     }
   }
@@ -702,10 +725,10 @@ export class HudController {
             });
           }
 
-          // Botón hornear en equipo recomendado si piezas listas en charola
+          // Botón hornear en equipo recomendado si piezas listas en charola o tabla de corte (Comanda #6 tras sierra)
           const readyToBake = orderPieces.filter(
             (p) =>
-              p.location === 'charola' &&
+              (p.location === 'charola' || p.location === 'tabla_corte') &&
               (!p.hasCompletedThermalCycle || p.qualityState === 'coccion_incompleta')
           );
           if (readyToBake.length === activeDef.quantity && !uncutCold && !needsMeltFill) {
@@ -1180,6 +1203,15 @@ export class HudController {
 
   private fillColdSheet(sheet: HTMLElement, snap: POESnapshot): void {
     const lots = snap.coldStorage.lots;
+    const c1Rotated = lots.LOTE_C1.zone === 'refrigeracion_0_4';
+    const c2Rotated = lots.LOTE_C2.zone === 'refrigeracion_0_4';
+    const c1FreezerCount = c1Rotated ? 0 : lots.LOTE_C1.count;
+    const c2FreezerCount = c2Rotated ? 0 : lots.LOTE_C2.count;
+    const rotatedInFridge = [
+      c1Rotated ? `${lots.LOTE_C1.label} (${lots.LOTE_C1.count})` : null,
+      c2Rotated ? `${lots.LOTE_C2.label} (${lots.LOTE_C2.count})` : null,
+    ].filter(Boolean);
+
     sheet.innerHTML = `
       <div class="sheet-header">
         <div>
@@ -1191,15 +1223,24 @@ export class HudController {
       <div class="control-row" style="flex-direction:column;align-items:stretch;">
         <div class="control-label">Refrigeración <span class="mono" style="color:#0284c7;">${snap.coldStorage.fridgeTempC} °C</span> (rango 0–4 °C)</div>
         <div class="checklist-grid" style="margin-top:6px;">
-          <button class="btn-poe primary" data-extract="LOTE_A">${lots.LOTE_A.label} (${lots.LOTE_A.count})</button>
-          <button class="btn-poe" data-extract="LOTE_B">${lots.LOTE_B.label} (${lots.LOTE_B.count})</button>
+          <button class="btn-poe primary" data-extract="LOTE_A" ${lots.LOTE_A.count <= 0 ? 'disabled' : ''}>${lots.LOTE_A.label} (${lots.LOTE_A.count})</button>
+          <button class="btn-poe" data-extract="LOTE_B" ${lots.LOTE_B.count <= 0 ? 'disabled' : ''}>${lots.LOTE_B.label} (${lots.LOTE_B.count})</button>
         </div>
+        ${
+          rotatedInFridge.length > 0
+            ? `<div style="margin-top:6px;font-size:12.5px;font-weight:800;color:#1c5b38;">✓ En refrigeración (rotado desde -18 °C): ${rotatedInFridge.join(' · ')}</div>`
+            : ''
+        }
       </div>
       <div class="control-row" style="flex-direction:column;align-items:stretch;">
         <div class="control-label">Congelación <span class="mono" style="color:#0369a1;">${snap.coldStorage.freezerTempC} °C</span> — Rotar a Refrigeración PEPS</div>
         <div class="checklist-grid" style="margin-top:6px;">
-          <button class="btn-poe ok" data-rotate="LOTE_C1">⬇ Rotar ${lots.LOTE_C1.label} (${lots.LOTE_C1.count})</button>
-          <button class="btn-poe" data-rotate="LOTE_C2">⬇ Rotar ${lots.LOTE_C2.label} (${lots.LOTE_C2.count})</button>
+          <button class="btn-poe ok" data-rotate="LOTE_C1" ${c1Rotated ? 'disabled' : ''}>${
+            c1Rotated ? `✓ ${lots.LOTE_C1.label} (0 · Rotado)` : `⬇ Rotar ${lots.LOTE_C1.label} (${c1FreezerCount})`
+          }</button>
+          <button class="btn-poe" data-rotate="LOTE_C2" ${c2Rotated ? 'disabled' : ''}>${
+            c2Rotated ? `✓ ${lots.LOTE_C2.label} (0 · Rotado)` : `⬇ Rotar ${lots.LOTE_C2.label} (${c2FreezerCount})`
+          }</button>
         </div>
       </div>
     `;
@@ -1790,6 +1831,12 @@ export class HudController {
       </div>
     `;
     this.titleMountEl.querySelector('#btn-replay')?.addEventListener('click', () => {
+      this.titleMountEl.innerHTML = '';
+      this.toasts = [];
+      this.renderToasts();
+      this.lastSnapshot = null;
+      this.lastUiHash = '';
+      this.lastSheetHash = '';
       this.selectedAuditWasteReason = null;
       this.interruptionAck = false;
       this.actions.onRestartGame();
@@ -1946,6 +1993,11 @@ export class HudController {
         if (sx < 24 || sx > w - 24 || sy < 72 || sy > h - 110) continue;
         // Evitar recorte lateral en pantallas estrechas (390 px) manteniendo el badge dentro del viewport
         sx = THREE.MathUtils.clamp(sx, 86, w - 86);
+        // Evitar solape con tarjeta HUD superior izquierda (top < 115px && left < 340px; visual top = sy - 48)
+        const estHalfW = Math.min(115, Math.max(72, text.length * 4.5 + 18));
+        if (sx - estHalfW < 340 && sy - 48 < 130) {
+          sy = 180;
+        }
       }
 
       activeKeys.add(b.key);
