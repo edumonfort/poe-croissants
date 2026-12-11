@@ -18,6 +18,7 @@ import type {
   PPEItem,
   ToolMode,
   VitrineTray,
+  WasteReason,
 } from './types/poe';
 
 declare global {
@@ -294,9 +295,9 @@ async function bootstrap(): Promise<void> {
     onPlateAndServe: (orderId: number, pieceIds: string[]) => {
       engine.plateAndServe(orderId, pieceIds);
     },
-    onLogWaste: (pieceIdOrAuditId: string) => {
+    onLogWaste: (pieceIdOrAuditId: string, reason?: WasteReason) => {
       audioEngine.playTap('metal');
-      engine.logOperationalWaste(pieceIdOrAuditId);
+      engine.logOperationalWaste(pieceIdOrAuditId, reason);
     },
     onInspectAudit: (auditId) => {
       audioEngine.playCrunch(2);
@@ -446,8 +447,18 @@ async function bootstrap(): Promise<void> {
           break;
         }
         case 'waste_bin': {
-          const ruined = snap.pieces.find((p) => p.burntTips || p.soggy || p.auditId === 'pieza_b');
-          if (ruined) engine.logOperationalWaste(ruined.auditId ?? ruined.id);
+          const ruined = snap.pieces.find(
+            (p) => p.location !== 'merma' && (p.burntTips || p.soggy || p.auditId === 'pieza_b')
+          );
+          if (ruined) {
+            const reason: WasteReason =
+              ruined.auditId === 'pieza_b'
+                ? 'Vida útil > 15 min'
+                : ruined.soggy
+                  ? 'Microondas convencional (gomoso)'
+                  : 'Puntas quemadas (sin vigilar Min 3)';
+            engine.logOperationalWaste(ruined.auditId ?? ruined.id, reason);
+          }
           break;
         }
       }
@@ -493,7 +504,15 @@ async function bootstrap(): Promise<void> {
         audioEngine.playTongsClick();
         engine.moveToRestRack(pieceId);
       } else if (stationId === 'waste_bin') {
-        engine.logOperationalWaste(piece.auditId ?? piece.id);
+        const reason: WasteReason | undefined =
+          piece.auditId === 'pieza_b'
+            ? 'Vida útil > 15 min'
+            : piece.soggy
+              ? 'Microondas convencional (gomoso)'
+              : piece.burntTips
+                ? 'Puntas quemadas (sin vigilar Min 3)'
+                : undefined;
+        engine.logOperationalWaste(piece.auditId ?? piece.id, reason);
       } else if (stationId === 'plate' && piece.orderId) {
         const allIds = snap.pieces.filter((p) => p.orderId === piece.orderId && p.location !== 'merma').map((p) => p.id);
         engine.plateAndServe(piece.orderId, allIds);

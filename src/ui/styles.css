@@ -192,6 +192,7 @@ body,
   gap: 6px;
   font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .status-pill {
@@ -202,6 +203,8 @@ body,
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-pill.ok {
@@ -561,13 +564,27 @@ body,
   border-color: var(--amber-warn);
   background: var(--amber-bg);
   color: #9a4204;
-  animation: pulseSoft 0.85s ease-in-out infinite;
+  animation: pulseGlowWarn 1.05s ease-in-out infinite;
 }
 
 .world-badge.danger {
   border-color: var(--red-stop);
   background: var(--red-bg);
   color: var(--red-stop);
+}
+
+.world-badge.pulse-trap {
+  animation: pulseGlowTrap 0.95s ease-in-out infinite;
+}
+
+@keyframes pulseGlowWarn {
+  0%, 100% { box-shadow: 0 3px 8px rgba(217, 119, 6, 0.28); }
+  50% { box-shadow: 0 0 0 5px rgba(217, 119, 6, 0.26), 0 4px 12px rgba(217, 119, 6, 0.42); }
+}
+
+@keyframes pulseGlowTrap {
+  0%, 100% { box-shadow: 0 3px 10px rgba(217, 56, 58, 0.30); }
+  50% { box-shadow: 0 0 0 6px rgba(217, 56, 58, 0.28), 0 4px 14px rgba(217, 56, 58, 0.50); }
 }
 
 /* ==================== BOTTOM SHEETS Y OVERLAYS INTERACTIVOS ==================== */
@@ -736,8 +753,9 @@ body,
 }
 
 .chip-opt {
-  min-height: 44px;
-  padding: 6px 12px;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 8px 12px;
   border-radius: 12px;
   border: 2px solid var(--border-soft);
   background: #fff;
@@ -746,6 +764,9 @@ body,
   font-size: 13.5px;
   font-weight: 800;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .chip-opt.selected {
@@ -844,9 +865,9 @@ body,
   }
 
   .hud-progress-card {
-    min-width: 148px;
-    max-width: 180px;
-    padding: 6px 9px;
+    min-width: 162px;
+    max-width: 196px;
+    padding: 6px 8px;
     gap: 4px;
   }
 
@@ -879,12 +900,20 @@ body,
   }
 
   .hud-hygiene-strip {
-    font-size: 10.5px;
+    font-size: 10px;
+    gap: 4px;
   }
 
   .status-pill {
-    font-size: 10px;
-    padding: 1px 6px;
+    font-size: 9.5px;
+    padding: 2px 5px;
+    gap: 3px;
+    white-space: nowrap;
+  }
+
+  .hud-points-val {
+    font-size: 10px !important;
+    white-space: nowrap;
   }
 
   .hud-right-wrap {

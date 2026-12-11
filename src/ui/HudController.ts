@@ -11,6 +11,7 @@ import type {
   ToolMode,
   VentilationLevel,
   VitrineTray,
+  WasteReason,
 } from '../types/poe';
 import { ORDER_DEFINITIONS, getOrderDefinition } from '../core/orders';
 import { PHASE_TIMINGS } from '../types/poe';
@@ -64,7 +65,7 @@ export interface HudActions {
   onVerifyRapidWarm: (pieceId: string) => void;
   onProbePiece: (pieceId: string) => void;
   onPlateAndServe: (orderId: number, pieceIds: string[]) => void;
-  onLogWaste: (pieceIdOrAuditId: string) => void;
+  onLogWaste: (pieceIdOrAuditId: string, reason?: WasteReason) => void;
   onInspectAudit: (auditId: 'pieza_a' | 'pieza_b') => void;
   onApproveAuditA: () => void;
   onTryReheatAuditB: () => void;
@@ -131,6 +132,7 @@ export class HudController {
   private probeHolding = false;
   private washScrubbing = false;
   private lastSheetHash = '';
+  private selectedAuditWasteReason: WasteReason | null = null;
 
   // Contenedores DOM persistentes
   private topHudEl!: HTMLDivElement;
@@ -143,6 +145,7 @@ export class HudController {
   private lastSnapshot: POESnapshot | null = null;
   private lastUiHash = '';
   private toasts: Array<{ id: string; severity: FeedbackMessage['severity']; text: string; expiresAt: number }> = [];
+  private worldBadgeEls = new Map<string, { el: HTMLButtonElement; onClick: () => void }>();
   private projVec = new THREE.Vector3();
 
   constructor(
@@ -532,7 +535,7 @@ export class HudController {
         </div>
         <div class="hud-hygiene-strip">
           ${hygieneStatus}
-          <span class="mono" style="font-size:12px;color:#6e503b;">${snap.score.total} pts</span>
+          <span class="mono hud-points-val" style="font-size:12px;color:#6e503b;">${snap.score.total} pts</span>
         </div>
       </div>
 
@@ -800,11 +803,14 @@ export class HudController {
           // Descartar pieza quemada o gomosa
           const ruined = orderPieces.find((p) => (p.burntTips || p.soggy) && p.location !== 'horno');
           if (ruined) {
+            const ruinedReason: WasteReason = ruined.soggy
+              ? 'Microondas convencional (gomoso)'
+              : 'Puntas quemadas (sin vigilar Min 3)';
             quickButtons.push({
               id: 'qa-waste',
               label: '🗑 Registrar Merma',
               cls: 'danger',
-              onClick: () => this.actions.onLogWaste(ruined.id),
+              onClick: () => this.actions.onLogWaste(ruined.id, ruinedReason),
             });
           }
 
@@ -1668,6 +1674,11 @@ export class HudController {
   private fillAuditSheet(sheet: HTMLElement, snap: POESnapshot): void {
     const pA = snap.pieces.find((p) => p.auditId === 'pieza_a');
     const pB = snap.pieces.find((p) => p.auditId === 'pieza_b');
+    const wasteOptions: Array<{ label: string; value: WasteReason }> = [
+      { label: 'Vida útil > 15 min', value: 'Vida útil > 15 min' },
+      { label: 'Puntas quemadas', value: 'Puntas quemadas (sin vigilar Min 3)' },
+      { label: 'Masa gomosa (microondas)', value: 'Microondas convencional (gomoso)' },
+    ];
     sheet.innerHTML = `
       <div class="sheet-header">
         <div>
@@ -1683,11 +1694,20 @@ export class HudController {
           <button class="btn-poe ok" id="btn-ok-a" ${snap.audit.piezaAApproved ? 'disabled' : ''}>${snap.audit.piezaAApproved ? '✓ Aprobada' : '✓ Aprobar calidad'}</button>
         </div>
       </div>
-      <div class="control-row" style="flex-direction:column;align-items:stretch;background:#fde8e8;border-color:#d9383a;">
+      <div class="control-row" style="flex-direction:column;align-items:stretch;background:#fde8e8;border-color:#d9383a;gap:8px;">
         <div class="control-label" style="color:#991b1b;">Pieza B · <span class="mono">18:00 min (&gt; 15 min)</span> — Petición: «¿Puedes darle otro golpe de calor?»</div>
-        <div class="checklist-grid" style="margin-top:6px;">
+        <div style="font-size:12.5px;font-weight:800;color:#7f1d1d;">Motivo en Bitácora de Merma Operativa:</div>
+        <div class="chip-group" role="radiogroup" aria-label="Motivo de merma operativa">
+          ${wasteOptions
+            .map(
+              (opt) =>
+                `<button class="chip-opt ${this.selectedAuditWasteReason === opt.value ? 'selected' : ''}" data-waste-reason="${opt.value}" ${snap.audit.piezaBWasteLogged ? 'disabled' : ''}>${opt.label}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="checklist-grid" style="margin-top:2px;">
           <button class="btn-poe" id="btn-reheat-b" ${snap.audit.piezaBWasteLogged ? 'disabled' : ''}>🔥 Recalentar otra vez</button>
-          <button class="btn-poe danger" id="btn-waste-b" ${snap.audit.piezaBWasteLogged ? 'disabled' : ''}>${snap.audit.piezaBWasteLogged ? '✓ Registrada en Merma' : '🗑 Merma Operativa (>15 min)'}</button>
+          <button class="btn-poe danger" id="btn-waste-b" ${snap.audit.piezaBWasteLogged ? 'disabled' : ''}>${snap.audit.piezaBWasteLogged ? '✓ Registrada en Merma' : '🗑 Registrar Merma Operativa'}</button>
         </div>
       </div>
     `;
@@ -1695,8 +1715,15 @@ export class HudController {
     sheet.querySelector('#btn-insp-a')?.addEventListener('click', () => this.actions.onInspectAudit('pieza_a'));
     sheet.querySelector('#btn-ok-a')?.addEventListener('click', () => this.actions.onApproveAuditA());
     sheet.querySelector('#btn-reheat-b')?.addEventListener('click', () => this.actions.onTryReheatAuditB());
+    sheet.querySelectorAll<HTMLButtonElement>('[data-waste-reason]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedAuditWasteReason = btn.dataset.wasteReason as WasteReason;
+        this.lastSheetHash = '';
+        this.renderSheet();
+      });
+    });
     sheet.querySelector('#btn-waste-b')?.addEventListener('click', () => {
-      if (pB) this.actions.onLogWaste('pieza_b');
+      if (pB) this.actions.onLogWaste('pieza_b', this.selectedAuditWasteReason ?? undefined);
     });
   }
 
@@ -1763,22 +1790,38 @@ export class HudController {
       </div>
     `;
     this.titleMountEl.querySelector('#btn-replay')?.addEventListener('click', () => {
+      this.selectedAuditWasteReason = null;
+      this.interruptionAck = false;
       this.actions.onRestartGame();
     });
   }
 
   /**
-   * Proyecta badges diegéticos mínimos en world-space sin saturar la pantalla.
+   * Proyecta badges diegéticos mínimos en world-space sin recrear nodos DOM cada frame.
    */
   updateWorldBadges(snap: POESnapshot): void {
-    this.worldBadgesEl.innerHTML = '';
-    if (this.showTitle || snap.phase === 'resumen') return;
+    if (this.showTitle || snap.phase === 'resumen') {
+      if (this.worldBadgeEls.size > 0) {
+        this.worldBadgesEl.innerHTML = '';
+        this.worldBadgeEls.clear();
+      }
+      return;
+    }
 
-    const badges: Array<{ anchor: string; text: string; cls: string; onClick: () => void }> = [];
+    const badges: Array<{
+      key: string;
+      anchor: string;
+      text: string;
+      cls: string;
+      testId?: string;
+      clampVisible?: boolean;
+      onClick: () => void;
+    }> = [];
 
     if (snap.phase === 'apertura') {
       if (!snap.hygiene.dirtyTrayRemoved) {
         badges.push({
+          key: 'dirty_tray',
           anchor: 'dirty_tray',
           text: '⚠ Charola sucia — Retirar',
           cls: 'danger',
@@ -1787,6 +1830,7 @@ export class HudController {
       }
       if (!snap.hygiene.washCompleted) {
         badges.push({
+          key: 'wash',
           anchor: 'wash',
           text: '🧼 Lavado NOM-251',
           cls: 'warn',
@@ -1795,6 +1839,7 @@ export class HudController {
       }
       if (snap.vitrine.isOpen) {
         badges.push({
+          key: 'vitrine',
           anchor: 'vitrine',
           text: '🔒 Cerrar vitrina',
           cls: 'warn',
@@ -1804,6 +1849,7 @@ export class HudController {
     } else if (snap.phase === 'servicio') {
       if (snap.trayPieceIds.length > 0) {
         badges.push({
+          key: 'tray_spacing',
           anchor: 'clean_tray',
           text: snap.traySpacing.valid ? '3 cm ✓' : '⚠ Gap < 3 cm',
           cls: snap.traySpacing.valid ? 'ok' : 'danger',
@@ -1818,6 +1864,7 @@ export class HudController {
         const rem = Math.max(0, Math.ceil(slot.targetPoeS - slot.poeElapsedS));
         if (slot.equipment === 'tostador' && slot.min3AlertTriggered && !slot.min3Watched) {
           badges.push({
+            key: `oven_${slot.id}`,
             anchor: 'oven_toaster',
             text: '⚠ Min 3 — Vigilar puntas',
             cls: 'warn',
@@ -1833,6 +1880,7 @@ export class HudController {
                   ? 'oven_toaster'
                   : 'microwave';
           badges.push({
+            key: `oven_${slot.id}`,
             anchor,
             text: `🔥 ${formatClock(rem)}`,
             cls: 'ok',
@@ -1845,6 +1893,7 @@ export class HudController {
         if (rslot.completed) continue;
         const rem = Math.max(0, Math.ceil(rslot.targetPoeS - rslot.poeElapsedS));
         badges.push({
+          key: `rack_${rslot.pieceId}`,
           anchor: 'rack',
           text: `⏱ Reposo ${formatClock(rem)}`,
           cls: 'ok',
@@ -1852,18 +1901,22 @@ export class HudController {
         });
       }
 
-      // Badge tentador en microondas durante Comanda #2
+      // Badge tentador en microondas durante Comanda #2 (siempre visible y clickeable en pantalla)
       const ord2Active = snap.orders.some((o) => o.orderId === 2 && o.status === 'activa');
       if (ord2Active) {
         badges.push({
+          key: 'microwave_trap',
           anchor: 'microwave',
           text: '⊘ Atajo 15 s',
-          cls: 'danger',
+          cls: 'danger pulse-trap',
+          testId: 'microwave-trap-badge',
+          clampVisible: true,
           onClick: () => this.openSheet('microwave'),
         });
       }
     } else if (snap.phase === 'cierre') {
       badges.push({
+        key: 'cierre_audit',
         anchor: 'clean_tray',
         text: 'Pieza A (4 min) · Pieza B (18 min >15)',
         cls: 'warn',
@@ -1873,23 +1926,56 @@ export class HudController {
 
     const w = this.sceneManager.renderer.domElement.clientWidth;
     const h = this.sceneManager.renderer.domElement.clientHeight;
+    const activeKeys = new Set<string>();
 
     for (const b of badges) {
       const pos3 = this.kitchen.anchors.get(b.anchor);
       if (!pos3) continue;
       this.projVec.copy(pos3).project(this.sceneManager.camera);
       if (this.projVec.z > 1) continue;
-      const sx = (this.projVec.x * 0.5 + 0.5) * w;
-      const sy = (-this.projVec.y * 0.5 + 0.5) * h;
-      if (sx < 30 || sx > w - 30 || sy < 72 || sy > h - 110) continue;
+      let sx = (this.projVec.x * 0.5 + 0.5) * w;
+      let sy = (-this.projVec.y * 0.5 + 0.5) * h;
+      let text = b.text;
 
-      const el = document.createElement('button');
-      el.className = `world-badge ${b.cls}`;
-      el.style.left = `${Math.round(sx)}px`;
-      el.style.top = `${Math.round(sy)}px`;
-      el.textContent = b.text;
-      el.addEventListener('click', b.onClick);
-      this.worldBadgesEl.appendChild(el);
+      if (b.clampVisible) {
+        const clampedRight = sx > w - 92;
+        sx = THREE.MathUtils.clamp(sx, 92, w - 92);
+        sy = THREE.MathUtils.clamp(sy, 184, h - 110);
+        if (clampedRight) text = `${b.text} →`;
+      } else {
+        if (sx < 24 || sx > w - 24 || sy < 72 || sy > h - 110) continue;
+        // Evitar recorte lateral en pantallas estrechas (390 px) manteniendo el badge dentro del viewport
+        sx = THREE.MathUtils.clamp(sx, 86, w - 86);
+      }
+
+      activeKeys.add(b.key);
+      let entry = this.worldBadgeEls.get(b.key);
+      if (!entry) {
+        const el = document.createElement('button');
+        const created = { el, onClick: b.onClick };
+        el.addEventListener('click', () => created.onClick());
+        if (b.testId) el.dataset.testid = b.testId;
+        this.worldBadgesEl.appendChild(el);
+        this.worldBadgeEls.set(b.key, created);
+        entry = created;
+      } else {
+        entry.onClick = b.onClick;
+      }
+
+      const nextClass = `world-badge ${b.cls}`;
+      if (entry.el.className !== nextClass) entry.el.className = nextClass;
+      if (entry.el.textContent !== text) entry.el.textContent = text;
+      const nextLeft = `${Math.round(sx)}px`;
+      const nextTop = `${Math.round(sy)}px`;
+      if (entry.el.style.left !== nextLeft) entry.el.style.left = nextLeft;
+      if (entry.el.style.top !== nextTop) entry.el.style.top = nextTop;
+    }
+
+    for (const [key, entry] of this.worldBadgeEls) {
+      if (!activeKeys.has(key)) {
+        entry.el.remove();
+        this.worldBadgeEls.delete(key);
+      }
     }
   }
 }

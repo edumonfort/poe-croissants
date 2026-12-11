@@ -439,9 +439,17 @@ export class KitchenEnvironment {
       if ((m as THREE.InstancedMesh).isInstancedMesh) return;
       if (Array.isArray(m.material)) return;
       const pName = m.parent?.name || '';
-      const rootHit = mergeTargets.has(m.name) || mergeTargets.has(pName);
+      const rootHit = mergeTargets.has(m.name) || mergeTargets.has(pName) || m.userData.staticMergeable === true;
       if (!rootHit) return;
       if (this.dirtyTrayGroup && this.isDescendantOf(m, this.dirtyTrayGroup)) return;
+      if (
+        (this.vitrineDoorPivot && this.isDescendantOf(m, this.vitrineDoorPivot)) ||
+        (this.convectionDoorPivot && this.isDescendantOf(m, this.convectionDoorPivot)) ||
+        (this.rapidDoorPivot && this.isDescendantOf(m, this.rapidDoorPivot)) ||
+        (this.toasterDoorPivot && this.isDescendantOf(m, this.toasterDoorPivot))
+      ) {
+        return;
+      }
       if (
         m.name.includes('Lcd') ||
         m.name.includes('Door') ||
@@ -913,14 +921,49 @@ export class KitchenEnvironment {
     micro.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         const m = o as THREE.Mesh;
+        const mn = (m.material as THREE.Material)?.name || '';
         if (m.name === 'ForbiddenBadge') m.material = forbidMat;
+        else if (mn.includes('BrushedSteel')) m.material = this.steelMat;
         m.castShadow = false;
         m.receiveShadow = true;
       }
     });
+
+    // Etiquetar y compartir materiales sólidos estáticos de los 4 hornos para mantener <= 60 draw calls también en vista Hornos
+    const sharedOvenMat = new Map<string, THREE.MeshStandardMaterial>();
+    for (const ovenGroup of [conv, rapid, toaster, micro]) {
+      ovenGroup.traverse((o) => {
+        if (!(o as THREE.Mesh).isMesh) return;
+        const m = o as THREE.Mesh;
+        if (
+          m.name.includes('Lcd') ||
+          m.name.includes('Door') ||
+          m.name.includes('Heating') ||
+          m.name.includes('Badge') ||
+          (this.convectionDoorPivot && this.isDescendantOf(m, this.convectionDoorPivot)) ||
+          (this.rapidDoorPivot && this.isDescendantOf(m, this.rapidDoorPivot)) ||
+          (this.toasterDoorPivot && this.isDescendantOf(m, this.toasterDoorPivot))
+        ) {
+          return;
+        }
+        if (Array.isArray(m.material)) return;
+        const std = m.material as THREE.MeshStandardMaterial;
+        if (std.transparent || std.map || std.emissiveMap) {
+          if (m.material === this.steelMat) m.userData.staticMergeable = true;
+          return;
+        }
+        if (std.isMeshStandardMaterial && std.emissiveIntensity === 0) {
+          const key = `${std.color.getHexString()}_${std.roughness.toFixed(2)}_${std.metalness.toFixed(2)}`;
+          const pooled = sharedOvenMat.get(key);
+          if (pooled) m.material = pooled;
+          else sharedOvenMat.set(key, std);
+          m.userData.staticMergeable = true;
+        }
+      });
+    }
     this.tagInteractive(micro, 'microwave');
     this.root.add(micro);
-    this.anchors.set('microwave', new THREE.Vector3(1.20, COUNTER_TOP_Y + 0.84, -0.16));
+    this.anchors.set('microwave', new THREE.Vector3(1.14, COUNTER_TOP_Y + 0.56, -0.12));
   }
 
   private setupCounterTools(

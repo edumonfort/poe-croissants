@@ -141,7 +141,7 @@ export class SceneManager {
   }
 
   setPortraitPan(x: number): void {
-    this.targetPanX = THREE.MathUtils.clamp(x, -0.82, 1.24);
+    this.targetPanX = THREE.MathUtils.clamp(x, -0.96, 1.24);
   }
 
   snapCameraImmediate(): void {
@@ -166,10 +166,10 @@ export class SceneManager {
     this.focusZone = zone;
     this.focusOverride = customTarget ?? null;
 
-    if (zone === 'cold') this.setPortraitPan(-0.74);
+    if (zone === 'cold') this.setPortraitPan(-0.88);
     else if (zone === 'counter' || zone === 'default') this.setPortraitPan(-0.04);
     else if (zone === 'ovens') this.setPortraitPan(1.16);
-    else if (zone === 'wash') this.setPortraitPan(-0.82);
+    else if (zone === 'wash') this.setPortraitPan(-0.92);
     else if (zone === 'tray' || zone === 'cutting') this.setPortraitPan(-0.18);
     else if (zone === 'probe' || zone === 'audit') this.setPortraitPan(0.24);
   }
@@ -188,6 +188,10 @@ export class SceneManager {
     if (this.isPortrait) {
       // Base portrait: (panX, 1.50, 1.43) -> lookAt (panX, 0.96, 0.00)
       switch (this.focusZone) {
+        case 'cold':
+          this.desiredPos.set(this.panX, 1.48, 1.56);
+          this.desiredLook.set(this.panX, 0.90, 0.0);
+          break;
         case 'wash':
           this.desiredPos.set(-0.92, 1.46, 0.92);
           this.desiredLook.set(-0.98, 0.96, -0.05);
